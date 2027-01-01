@@ -483,10 +483,11 @@
             <span id="pj-tier-pill" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300">Easy</span>
             <span id="pj-daily-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">Auto Daily · 150 Bank</span>
           </div>
-          <p class="text-sm text-slate-500 dark:text-slate-400">150 banking-level sets (50 Easy · 50 Moderate · 50 Tough) with automatic daily date rotation &amp; IBPS/SBI MCQs.</p>
+          <p class="text-sm text-slate-500 dark:text-slate-400">Daily Limit: <strong>Easy 2</strong> · <strong>Moderate 2</strong> · <strong>Tough 1</strong> (teeno me se roz sirf <strong>1 level</strong> choose karein; sets aap khud select kar sakte hain).</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button id="pj-prev-btn" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition" title="Previous Set">← Prev</button>
+          <select id="pj-set-select" class="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200" title="Choose any set"></select>
           <button id="pj-today-btn" class="px-3 py-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white text-xs font-bold transition" title="Jump to Today's Auto Set">Today (Auto)</button>
           <button id="pj-next-btn" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition" title="Next Set">Next →</button>
           <button id="pj-shuffle-btn" class="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition flex items-center gap-1.5">
@@ -494,6 +495,9 @@
           </button>
         </div>
       </div>
+
+      <!-- Daily Limit & Single-Level Lock Status Banner -->
+      <div id="pj-limit-banner" class="hidden rounded-2xl p-4 border text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"></div>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
         <!-- Shuffled Passage -->
@@ -1365,6 +1369,7 @@
       rcPassedToday: false,
       rcBestScore: null,
       pjSolved: false,
+      pjDailyTracker: { date: null, level: null, solvedIndices: [] },
       magWords: [],
       dailyDone: { vocab: false, drill: false, grammar: false, rc: false, pj: false },
       badges: []
@@ -2180,6 +2185,52 @@
       return ((base + off) % bank.length + bank.length) % bank.length;
     }
 
+    const PJ_DAILY_LIMITS = { easy: 2, moderate: 2, tough: 1 };
+
+    function ensurePjDailyTracker() {
+      const today = getTodayStr();
+      if (!state.pjDailyTracker || state.pjDailyTracker.date !== today) {
+        state.pjDailyTracker = { date: today, level: null, solvedIndices: [] };
+        saveState();
+      }
+      if (!Array.isArray(state.pjDailyTracker.solvedIndices)) {
+        state.pjDailyTracker.solvedIndices = [];
+      }
+      return state.pjDailyTracker;
+    }
+
+    function getPjLevelLabel(lvl) {
+      return lvl ? lvl.charAt(0).toUpperCase() + lvl.slice(1) : '';
+    }
+
+    function getPjDailyLimit(lvl) {
+      return PJ_DAILY_LIMITS[lvl] || 2;
+    }
+
+    function isPjOtherLevelLocked(lvl = state.difficulty) {
+      const tr = ensurePjDailyTracker();
+      return Boolean(tr.level && tr.level !== lvl);
+    }
+
+    function isPjLimitReached(lvl = state.difficulty) {
+      const tr = ensurePjDailyTracker();
+      if (tr.level && tr.level !== lvl) return true;
+      return tr.solvedIndices.length >= getPjDailyLimit(lvl);
+    }
+
+    function isCurrentPjSolvedToday() {
+      const tr = ensurePjDailyTracker();
+      const activeIdx = getActivePjIndex(state.difficulty);
+      return tr.level === state.difficulty && tr.solvedIndices.includes(activeIdx);
+    }
+
+    function goToLockedPjLevel() {
+      const tr = ensurePjDailyTracker();
+      if (tr.level) {
+        setDifficulty(tr.level);
+      }
+    }
+
     function getActiveParaJumble(level = state.difficulty) {
       const bank = PARA_JUMBLES[level] || PARA_JUMBLES.easy;
       return bank[getActivePjIndex(level)];
@@ -2234,11 +2285,83 @@
       const bankLen = PARA_JUMBLES[state.difficulty].length;
       const isTodayAuto = (pjSetOffset[state.difficulty] || 0) === 0;
       document.getElementById('pj-meta').textContent = `Set ${activeIdx + 1} / ${bankLen}${isTodayAuto ? ' · Today’s Auto' : ''} — ${data.title}`;
+      const tr = ensurePjDailyTracker();
+      const levelLimit = getPjDailyLimit(state.difficulty);
+      const otherLocked = isPjOtherLevelLocked(state.difficulty);
+      const solvedCount = tr.level === state.difficulty ? tr.solvedIndices.length : 0;
+      const solvedThisSet = isCurrentPjSolvedToday();
+      const limitDone = tr.level === state.difficulty && solvedCount >= levelLimit;
+
       const pjBadge = document.getElementById('pj-daily-badge');
       if (pjBadge) {
-        pjBadge.textContent = isTodayAuto
-          ? `Today's Auto Set (${activeIdx + 1}/${bankLen})`
-          : `Practice Set ${activeIdx + 1}/${bankLen}`;
+        if (otherLocked) {
+          pjBadge.textContent = `Locked Today · Active: ${getPjLevelLabel(tr.level)}`;
+          pjBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300';
+        } else if (limitDone) {
+          pjBadge.textContent = `Daily Limit Done: ${solvedCount}/${levelLimit}`;
+          pjBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300';
+        } else {
+          pjBadge.textContent = `Today: ${solvedCount}/${levelLimit} (${tierLabel})`;
+          pjBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300';
+        }
+      }
+
+      // Populate Set Selector Dropdown (1..50)
+      const selEl = document.getElementById('pj-set-select');
+      if (selEl) {
+        const opts = [];
+        for (let i = 0; i < bankLen; i++) {
+          const isSolved = tr.level === state.difficulty && tr.solvedIndices.includes(i);
+          opts.push(`<option value="${i}" ${i === activeIdx ? 'selected' : ''}>Set ${i + 1}${isSolved ? ' ✓' : ''}</option>`);
+        }
+        selEl.innerHTML = opts.join('');
+      }
+
+      // Render Daily Limit / Lock Banner
+      const banner = document.getElementById('pj-limit-banner');
+      if (banner) {
+        if (otherLocked) {
+          const activeLbl = getPjLevelLabel(tr.level);
+          const activeLim = getPjDailyLimit(tr.level);
+          banner.className = 'rounded-2xl p-4 border text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200';
+          banner.innerHTML = `<div><strong>Level Locked for Today:</strong> Aaj aapne <strong>${activeLbl}</strong> level select kar liya hai (${tr.solvedIndices.length}/${activeLim} solved). Teeno me se roz sirf <strong>1 hi level</strong> kar sakte hain — <strong>${tierLabel}</strong> kal unlock hoga.</div>
+            <button onclick="goToLockedPjLevel()" class="shrink-0 px-3.5 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold transition">Go to ${activeLbl} →</button>`;
+          banner.classList.remove('hidden');
+        } else if (limitDone) {
+          banner.className = 'rounded-2xl p-4 border text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200';
+          banner.innerHTML = `<div>🎉 <strong>Aaj ka ${tierLabel} Para Jumble quota complete! (${solvedCount}/${levelLimit})</strong> — Aap solved sets review kar sakte hain. Naye sets &amp; dusra level kal unlock hoga.</div>`;
+          banner.classList.remove('hidden');
+        } else {
+          const remaining = levelLimit - solvedCount;
+          banner.className = 'rounded-2xl p-4 border text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-teal-50/70 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800 text-teal-900 dark:text-teal-200';
+          banner.innerHTML = tr.level
+            ? `<div>✅ <strong>Aaj ka Level: ${tierLabel}</strong> (${solvedCount}/${levelLimit} solved · ${remaining} baaki). Dropdown ya Prev/Next se apni pasand ka set choose karein.</div>`
+            : `<div>ℹ️ <strong>Daily Rule:</strong> Easy (2) · Moderate (2) · Tough (1) — teeno me se roz sirf <strong>1 level</strong>. Pehla set submit karte hi aaj ka level lock ho jayega.</div>`;
+          banner.classList.remove('hidden');
+        }
+      }
+
+      // Enable / Disable Submit & Reveal buttons based on lock/limit
+      const checkBtn = document.getElementById('pj-check-btn');
+      const revealBtn = document.getElementById('pj-reveal-btn');
+      const disableNewAction = otherLocked || (limitDone && !solvedThisSet);
+      if (checkBtn) {
+        checkBtn.disabled = disableNewAction || pjSubmitted;
+        checkBtn.className = 'flex-1 py-3 rounded-xl font-bold text-sm transition ' + (
+          checkBtn.disabled
+            ? 'bg-slate-300 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+            : 'bg-teal-800 hover:bg-teal-900 text-white'
+        );
+        if (otherLocked) checkBtn.textContent = `Locked (${getPjLevelLabel(tr.level)} Active Today)`;
+        else if (limitDone && !solvedThisSet) checkBtn.textContent = `Daily Limit Reached (${solvedCount}/${levelLimit})`;
+        else if (solvedThisSet && !pjSubmitted) checkBtn.textContent = 'Already Solved Today (Review)';
+        else checkBtn.textContent = 'Submit & Check Score';
+      }
+      if (revealBtn) {
+        revealBtn.disabled = otherLocked;
+        revealBtn.className = 'px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold text-sm transition ' + (
+          otherLocked ? 'opacity-50 cursor-not-allowed' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+        );
       }
       const list = document.getElementById('pj-list');
       list.innerHTML = pjDisplayed.map(s => `
@@ -2658,6 +2781,18 @@
       });
 
       // Para Jumble controls
+      const pjSetSel = document.getElementById('pj-set-select');
+      if (pjSetSel) {
+        pjSetSel.addEventListener('change', (e) => {
+          const targetIdx = parseInt(e.target.value, 10);
+          const bankLen = PARA_JUMBLES[state.difficulty].length;
+          const base = getActivePjIndex(state.difficulty) - (pjSetOffset[state.difficulty] || 0);
+          pjSetOffset[state.difficulty] = targetIdx - base;
+          document.getElementById('pj-feedback').classList.add('hidden');
+          initParaJumbleOrder();
+          renderParaJumble();
+        });
+      }
       document.getElementById('pj-prev-btn').addEventListener('click', () => {
         pjSetOffset[state.difficulty] = (pjSetOffset[state.difficulty] || 0) - 1;
         initParaJumbleOrder();
@@ -2681,6 +2816,22 @@
       });
       document.getElementById('pj-check-btn').addEventListener('click', () => {
         if (pjSubmitted) return;
+        const tr = ensurePjDailyTracker();
+        const activeIdx = getActivePjIndex(state.difficulty);
+        const levelLimit = getPjDailyLimit(state.difficulty);
+        if (tr.level && tr.level !== state.difficulty) {
+          showToast(`Aaj sirf ${getPjLevelLabel(tr.level)} level allowed hai!`, 'info');
+          return;
+        }
+        if (tr.solvedIndices.length >= levelLimit && !tr.solvedIndices.includes(activeIdx)) {
+          showToast(`Aaj ki limit (${levelLimit}/${levelLimit}) complete ho chuki hai!`, 'info');
+          return;
+        }
+        // Lock today's level and record this solved set
+        if (!tr.level) tr.level = state.difficulty;
+        if (!tr.solvedIndices.includes(activeIdx)) {
+          tr.solvedIndices.push(activeIdx);
+        }
         pjSubmitted = true;
         const data = getActiveParaJumble();
         const correctSeq = getPjCorrectLabelSequence();
@@ -2697,10 +2848,10 @@
         const fb = document.getElementById('pj-feedback');
         fb.classList.remove('hidden');
         const perfect = correct === positions.length;
-        if (correct >= Math.ceil(positions.length * 0.6)) {
+        if (tr.solvedIndices.length >= levelLimit) {
           state.dailyDone.pj = true;
-          saveState();
         }
+        saveState();
         fb.className = `rounded-xl p-4 border text-sm ${
           perfect
             ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-100'
