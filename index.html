@@ -1372,6 +1372,7 @@
       pjDailyTracker: { date: null, level: null, solvedIndices: [] },
       magWords: [],
       dailyDone: { vocab: false, drill: false, grammar: false, rc: false, pj: false },
+      dailyCounts: { vocab: 0, drill: 0, grammar: 0 },
       badges: []
     };
 
@@ -1406,9 +1407,9 @@
 
     function getChecklistItems() {
       return [
-        { key: 'vocab', label: 'Review Daily Vocab (5+ words)', done: Boolean(state.dailyDone.vocab || state.learnedVocab.length >= 5) },
+        { key: 'vocab', label: 'Review Daily Vocab (5+ words)', done: Boolean(state.dailyDone.vocab) },
         { key: 'drill', label: 'Complete OWS / Idioms Drill', done: Boolean(state.dailyDone.drill) },
-        { key: 'grammar', label: 'Practice Grammar Rules', done: Boolean(state.dailyDone.grammar || state.masteredRules.length >= 2) },
+        { key: 'grammar', label: 'Practice Grammar Rules', done: Boolean(state.dailyDone.grammar) },
         { key: 'rc', label: 'Solve Daily Editorial RC', done: Boolean(state.dailyDone.rc) },
         { key: 'pj', label: 'Solve Daily Para Jumble', done: Boolean(state.dailyDone.pj) }
       ];
@@ -1458,13 +1459,16 @@
           ...structuredClone(DEFAULT_STATE),
           ...parsed,
           streakDates: Array.isArray(parsed.streakDates) ? parsed.streakDates : [],
-          dailyDone: { ...DEFAULT_STATE.dailyDone, ...(parsed.dailyDone || {}) }
+          dailyDone: { ...DEFAULT_STATE.dailyDone, ...(parsed.dailyDone || {}) },
+          dailyCounts: { ...DEFAULT_STATE.dailyCounts, ...(parsed.dailyCounts || {}) }
         };
         // Reset daily checklist cleanly on a new calendar date while preserving streakDates history
         if (merged.checklistDate !== today) {
           merged.dailyDone = { vocab: false, drill: false, grammar: false, rc: false, pj: false };
+          merged.dailyCounts = { vocab: 0, drill: 0, grammar: 0 };
           merged.rcPassedToday = false;
           merged.pjSolved = false;
+          merged.pjDailyTracker = { date: today, level: null, solvedIndices: [] };
           merged.checklistDate = today;
         }
         merged.streak = computeCurrentStreak(merged.streakDates);
@@ -1832,7 +1836,9 @@
         state.learnedVocab = state.learnedVocab.filter(x => x !== id);
       } else {
         state.learnedVocab.push(id);
-        if (state.learnedVocab.length >= 5) {
+        state.dailyCounts = state.dailyCounts || { vocab: 0, drill: 0, grammar: 0 };
+        state.dailyCounts.vocab = (state.dailyCounts.vocab || 0) + 1;
+        if (state.dailyCounts.vocab >= 5) {
           state.dailyDone.vocab = true;
           awardBadge('vocab_starter', 'Vocab Builder');
         }
@@ -1960,7 +1966,9 @@
           const isCorrect = picked === q.ans;
           if (isCorrect) state.drillCorrect++;
           else state.drillWrong++;
-          if (state.drillCorrect + state.drillWrong >= 5) {
+          state.dailyCounts = state.dailyCounts || { vocab: 0, drill: 0, grammar: 0 };
+          state.dailyCounts.drill = (state.dailyCounts.drill || 0) + 1;
+          if (state.dailyCounts.drill >= 5) {
             state.dailyDone.drill = true;
           }
           saveState();
@@ -2071,7 +2079,9 @@
           if (state.masteredRules.includes(id)) state.masteredRules = state.masteredRules.filter(x => x !== id);
           else {
             state.masteredRules.push(id);
-            if (state.masteredRules.length >= 2) state.dailyDone.grammar = true;
+            state.dailyCounts = state.dailyCounts || { vocab: 0, drill: 0, grammar: 0 };
+            state.dailyCounts.grammar = (state.dailyCounts.grammar || 0) + 1;
+            if (state.dailyCounts.grammar >= 2) state.dailyDone.grammar = true;
             if (state.masteredRules.length === GRAMMAR_RULES.length) awardBadge('grammar_pro', 'Rule Master');
           }
           saveState();
